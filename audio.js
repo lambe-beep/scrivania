@@ -3,14 +3,53 @@
 const Aud = {
   a: null, b: null, bookId: null, meta: null, ci: -1, map: null, si: -1, idx: {}, dl: false, sleepT: null, sleepEnd: 0, sleepChap: false, lastPos: null, url: null, seeking: false,
 
-  async loadIdx() { try { this.idx = (await DB.get("kv", "audioidx")) || {}; } catch (e) { this.idx = {}; } return this.idx; },
+  st: {}, rq: [],
+  async loadIdx() { try { this.idx = (await DB.get("kv", "audioidx")) || {}; this.st = ((await DB.get("kv", "audiost")) || {}).books || {}; this.rq = (await DB.get("kv", "audioreq")) || []; } catch (e) { this.idx = {}; } return this.idx; },
+  // stato di una richiesta "Prepara audio": null | {state: "sent"|"queued"|"running"|"done"|"error", pct, msg}
+  reqOf(id) {
+    const r = this.rq.find(x => x.book === id), s = this.st[id];
+    if (r) { const q = s && s.req === r.id ? s : null; return q ? { ...q } : { state: "sent", msg: "Richiesta salvata: il minipc la vede alla prossima sincronizzazione" }; }
+    return s && (s.state === "queued" || s.state === "running" || s.state === "error") ? { ...s } : null;
+  },
+  busy(id) { const s = this.reqOf(id); return !!s && (s.state === "sent" || s.state === "queued" || s.state === "running"); },
+  async request(from) {
+    const R = Reader.cur; if (!R || !this.bookId) return;
+    const rq = (await DB.get("kv", "audioreq")) || []; if (rq.find(x => x.book === this.bookId)) return;
+    rq.push({ id: uid(), book: this.bookId, from: from || 0, title: R.book.title, ts: nowIso() });
+    await DB.put("kv", "audioreq", rq); await DB.put("kv", "audioreq_d", true); await this.loadIdx();
+    if (typeof App !== "undefined" && !App.busy && navigator.onLine !== false) App.sync(false, true);
+  },
+  async cancel() {
+    const rq = ((await DB.get("kv", "audioreq")) || []).filter(x => x.book !== this.bookId);
+    await DB.put("kv", "audioreq", rq); await DB.put("kv", "audioreq_d", true); await this.loadIdx();
+    if (typeof App !== "undefined" && !App.busy && navigator.onLine !== false) App.sync(false, true);
+  },
+  prepSheet() {
+    if (!this.bookId) return;
+    const draw = () => {
+      const s = this.reqOf(this.bookId), has = this.has(this.bookId), pos = this.b && this.b.pos && this.b.pos();
+      const lab = { sent: "Richiesta salvata", queued: "In coda sul minipc", running: "Il minipc sta generando", error: "Non riuscito" };
+      let h = `<div class="set"><p style="margin:0 0 8px">${has ? "Questo libro ha già un audiolibro. Puoi chiedere al minipc di preparare anche i capitoli mancanti." : "Il minipc genera l'audiolibro con le voci Edge (la stessa voce impostata sul minipc) e lo carica su Drive."}</p>`;
+      if (s) h += `<p style="margin:0 0 8px"><b>${lab[s.state] || s.state}</b>${s.state === "running" && s.pct != null ? " — " + s.pct + "%" : ""}<br><span style="font-size:13px;opacity:.8">${esc(s.msg || "")}</span></p>`;
+      if (this.busy(this.bookId)) h += `<div class="btns"><button id="pRef">Aggiorna stato</button><button id="pCan">Annulla richiesta</button></div><p style="font-size:12px;opacity:.7">Il minipc deve essere acceso con il programma aperto. Quando è pronto, alla sincronizzazione compare 🎧.</p>`;
+      else h += `<div class="btns"><button id="pAll">Tutto il libro</button>${pos && pos.ch > 0 ? '<button id="pFrom">Dal capitolo attuale in poi</button>' : ""}</div><p style="font-size:12px;opacity:.7">Dipende dalla lunghezza: un libro intero può richiedere anche un'ora o più sul minipc. I capitoli già fatti vengono saltati.</p>`;
+      sheet("Prepara audiolibro", h + "</div>", b => {
+        const on = (id, f) => { const e = b.querySelector(id); if (e) e.onclick = f; };
+        on("#pAll", async () => { await this.request(0); draw(); });
+        on("#pFrom", async () => { await this.request(pos.ch); draw(); });
+        on("#pCan", async () => { await this.cancel(); draw(); });
+        on("#pRef", async () => { const e = b.querySelector("#pRef"); e.disabled = true; e.textContent = "Aggiorno…"; try { if (App.busy) await new Promise(r => setTimeout(r, 1500)); await App.sync(false, true); await this.loadIdx(); } catch (x) { } draw(); });
+      });
+    };
+    draw();
+  },
   has(id) { return !!this.idx[id]; },
   fmt(t) { t = Math.max(0, Math.round(t || 0)); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0"); },
 
   // --- collegamento con il lettore EPUB aperto
   bind(book, b) {
     this.unbind(); this.bookId = book.id; this.b = b;
-    $("rAud").hidden = !this.has(book.id);
+    $("rAud").hidden = false; $("rAud").textContent = this.has(book.id) ? "🎧" : "🎧＋";
     if (!this.a) {
       const a = this.a = new Audio(); a.preload = "auto";
       a.addEventListener("timeupdate", () => this.tick());
@@ -191,7 +230,7 @@ const Aud = {
   applyBs() { document.body.classList.remove("bs-s", "bs-m", "bs-l"); document.body.classList.add("bs-" + (Prefs.d.bsize || "m")); },
   wire() {
     if (this._w) return; this._w = true;
-    $("rAud").onclick = () => { const bar = $("audbar"); bar.hidden = !bar.hidden; if (!bar.hidden) { $("ttsbar").hidden = true; $("aRate").value = String(this.rate()); this.showCache(); } };
+    $("rAud").onclick = () => { if (!this.has(this.bookId)) { this.prepSheet(); return; } const bar = $("audbar"); bar.hidden = !bar.hidden; if (!bar.hidden) { $("ttsbar").hidden = true; $("aRate").value = String(this.rate()); this.showCache(); } };
     $("aPlay").onclick = () => this.toggle();
     $("aBack").onclick = () => this.seekBy(-15); $("aFwd").onclick = () => this.seekBy(30);
     $("aPrev").onclick = () => this.chap(-1); $("aNext").onclick = () => this.chap(1);
@@ -199,6 +238,7 @@ const Aud = {
     $("aRate").onchange = e => { Prefs.set("arate", +e.target.value); if (this.a) { this.a.playbackRate = this.rate(); } };
     $("aSleep").onchange = e => this.setSleep(e.target.value);
     $("aDl").onclick = () => this.downloadAll();
+    $("aPrep").onclick = () => this.prepSheet();
     $("aDel").onclick = async () => { if (!this.bookId) return; const c = await this.cacheInfo(); if (!c.n) { this.msg("Niente da eliminare"); return; }
       if (!confirm(`Eliminare dal telefono l'audio scaricato di questo libro (${c.n} capitoli, ${c.mb.toFixed(0)} MB)? Resta su Drive e si può riscaricare.`)) return;
       const n = await this.clearCache(); this.msg(`Eliminati ${n} capitoli dal telefono`); };

@@ -148,7 +148,7 @@ class DriveAdapter {
       if (this.ids[path] !== undefined) { parent = this.ids[path]; continue; }
       const ch = await this._children(parent); const f = ch.find(x => x.name === p && x.mimeType.endsWith("folder"));
       if (f) { parent = this.ids[path] = f.id; continue; }
-      if (path !== "state" && path !== "devices" && path !== "cmd") throw new Error(`Sottocartella ${path} mancante`);
+      if (path !== "state" && path !== "devices" && path !== "cmd" && path !== "req") throw new Error(`Sottocartella ${path} mancante`);
       const j = await (await this._api("/drive/v3/files?fields=id", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: p, mimeType: "application/vnd.google-apps.folder", parents: [parent] }) })).json();
       parent = this.ids[path] = j.id;
@@ -219,6 +219,14 @@ async function runCommands(adapter, device) {
   if (n) { await DB.put("kv", "cmddone", [...done].slice(-200)); await DB.put("kv", "nodl", [...nodl]); }
   return n;
 }
+// ---------- richieste "Prepara audio": coda locale -> req/<dispositivo>.json; stato scritto dal minipc in audio/status.json
+async function runAudioReqs(adapter, device) {
+  let st = null; try { st = await adapter.readJson("audio", "status.json"); } catch (e) { }
+  await DB.put("kv", "audiost", st || { books: {}, doneReqs: [] });
+  let rq = (await DB.get("kv", "audioreq")) || [], dirty = !!(await DB.get("kv", "audioreq_d"));
+  if (st && Array.isArray(st.doneReqs)) { const dn = new Set(st.doneReqs), n = rq.length; rq = rq.filter(r => !dn.has(r.id)); if (rq.length !== n) { dirty = true; await DB.put("kv", "audioreq", rq); } }
+  if (dirty) { await adapter.writeJson("req", device + ".json", { device, updated: nowIso(), reqs: rq }); await DB.put("kv", "audioreq_d", false); }
+}
 async function writeReport(adapter, device) {
   try {
     const books = new Map((await DB.all("books")).map(b => [b.id, b])), bk = [], au = {};
@@ -262,6 +270,7 @@ async function runSync(adapter, device, onMsg, interactive) {
   for (const id of have.keys()) if (!wanted.has(id)) { await DB.del("books", id); await DB.del("files", id); await DB.del("covers", id); }
   try { const st = await adapter.readJson("", "settings.json"); if (st) { localStorage.setItem("pcsettings", JSON.stringify(st)); if (typeof Prefs !== "undefined") Prefs.pc = st; } } catch (e) { }
   try { const ix = await adapter.readJson("audio", "index.json"); await DB.put("kv", "audioidx", ix && ix.books ? ix.books : {}); } catch (e) { }
+  try { await runAudioReqs(adapter, device); } catch (e) { console.error("richieste audio", e); }
   onMsg("Unisco note e avanzamento…");
   let ch = 0;
   const mine = device + ".json";
