@@ -30,7 +30,7 @@ const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(8))).map(b =>
 const State = {
   d: { books: {}, hl: {}, tomb: {}, log: {}, ink: {}, hist: {} },
   async load() { const s = await DB.get("kv", "state"); if (s) this.d = s; if (!this.d.ink) this.d.ink = {}; if (!this.d.hist) this.d.hist = {}; return this; },
-  save() { clearTimeout(this._t); this._t = setTimeout(() => DB.put("kv", "state", this.d), 300); },
+  save() { Sync.mark(); clearTimeout(this._t); this._t = setTimeout(() => DB.put("kv", "state", this.d), 300); },
   saveNow() { clearTimeout(this._t); return DB.put("kv", "state", this.d); },
   setProgress(book, pos, pct) { this.d.books[book] = { pos, pct, upd: nowIso() }; this.save(); },
   progress(book) { return this.d.books[book]; },
@@ -92,6 +92,7 @@ class HttpAdapter {
   async readJson(sub, name) { const r = await fetch(`${this.base}/${sub ? sub + "/" : ""}${name}`, { cache: "no-store" }); if (!r.ok) return null; return r.json(); }
   async readBlob(sub, name) { const r = await fetch(`${this.base}/${sub}/${name}`); if (!r.ok) throw new Error("download " + name); return r.blob(); }
   async writeJson(sub, name, obj) { await fetch(`${this.base}/${sub}/${name}`, { method: "PUT", body: JSON.stringify(obj) }); }
+  async quickWrite(sub, name, obj) { await this.writeJson(sub, name, obj); }
 }
 
 // ---------- adattatore Google Drive (API v3, token da Google Identity Services)
@@ -158,14 +159,46 @@ class DriveAdapter {
   async _file(sub, name) { const ls = await this.list(sub); return ls.filter(x => x.name === name).pop(); }
   async readJson(sub, name) { const f = await this._file(sub, name); if (!f) return null; return (await this._api(`/drive/v3/files/${f.id}?alt=media`)).json(); }
   async readBlob(sub, name) { const f = await this._file(sub, name); if (!f) throw new Error("manca " + name); return (await this._api(`/drive/v3/files/${f.id}?alt=media`)).blob(); }
+  _fk(sub, name) { return "fid:" + this.fname + "/" + sub + "/" + name; }
   async writeJson(sub, name, obj) {
     const f = await this._file(sub, name), body = JSON.stringify(obj);
-    if (f) { await this._api(`/upload/drive/v3/files/${f.id}?uploadType=media`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body }); return; }
+    if (f) { try { localStorage.setItem(this._fk(sub, name), f.id); } catch (e) { } await this._api(`/upload/drive/v3/files/${f.id}?uploadType=media`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body }); return; }
     const parent = await this._sub(sub), bd = "xxbd" + uid();
     const mp = `--${bd}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ name, parents: [parent] })}\r\n--${bd}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${bd}--`;
-    await this._api("/upload/drive/v3/files?uploadType=multipart", { method: "POST", headers: { "Content-Type": "multipart/related; boundary=" + bd }, body: mp });
+    const j = await (await this._api("/upload/drive/v3/files?uploadType=multipart", { method: "POST", headers: { "Content-Type": "multipart/related; boundary=" + bd }, body: mp })).json();
+    if (j && j.id) { try { localStorage.setItem(this._fk(sub, name), j.id); } catch (e) { } }
+  }
+  // invio rapido di un solo file già noto: una sola richiesta, con keepalive così prosegue anche se la pagina si chiude.
+  // Usa solo il token già salvato (il rinnovo richiede la finestra Google): se non basta, lascia il segnalino acceso.
+  async quickWrite(sub, name, obj) {
+    if (!this.token) { try { const j = JSON.parse(localStorage.getItem("gd_tok") || "null"); if (j) { this.token = j.t; this.exp = j.e; } } catch (e) { } }
+    if (!this.token || Date.now() >= this.exp - 30000) throw new Error("sessione Google scaduta");
+    const fid = localStorage.getItem(this._fk(sub, name)); if (!fid) throw new Error("file di stato non ancora noto: serve una sincronizzazione completa");
+    const body = JSON.stringify(obj), big = new TextEncoder().encode(body).length > 60000;   // keepalive: limite 64 KB
+    const r = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${fid}?uploadType=media`, { method: "PATCH", keepalive: !big,
+      headers: { Authorization: "Bearer " + this.token, "Content-Type": "application/json" }, body });
+    if (!r.ok) { if (r.status === 404) { try { localStorage.removeItem(this._fk(sub, name)); } catch (e) { } } throw new Error("Drive " + r.status); }
   }
 }
+
+// ---------- "da sincronizzare": segnalino sul dispositivo + invio rapido dello stato di questo dispositivo
+const Sync = {
+  _n: 0,
+  dirty() { try { return localStorage.getItem("dirty") || ""; } catch (e) { return ""; } },
+  mark() { try { localStorage.setItem("dirty", Date.now() + ":" + (++this._n)); } catch (e) { } this.paint(); },
+  clear(v) { try { if (v && localStorage.getItem("dirty") === v) localStorage.removeItem("dirty"); } catch (e) { } this.paint(); },
+  paint() { try { const el = document.getElementById("syncdot"); if (el) el.hidden = !this.dirty(); } catch (e) { } },
+  // invia subito solo il file di stato; se non riesce il segnalino resta acceso e ci pensa la sincronizzazione completa
+  async push(why) {
+    const v = this.dirty(); if (!v || this._pushing) return false;
+    if (navigator.onLine === false || typeof App === "undefined") return false;
+    const ad = App.getAdapter(); if (!ad || !ad.quickWrite) return false;
+    this._pushing = true;
+    try { await ad.quickWrite("state", App.device() + ".json", State.export(App.device())); this.clear(v); return true; }
+    catch (e) { console.warn("invio rapido (" + why + ")", e.message); return false; }
+    finally { this._pushing = false; }
+  },
+};
 
 // ---------- ciclo di sincronizzazione
 // ---------- comandi dal minipc (cancellare audio/libri su questo telefono) e rapporto sullo spazio occupato
@@ -237,7 +270,9 @@ async function runSync(adapter, device, onMsg, interactive) {
     const r = await adapter.readJson("state", f.name); if (r) ch += State.merge(r, wanted);
   }
   await State.saveNow();
+  const dv = Sync.dirty();
   await adapter.writeJson("state", mine, State.export(device));
+  Sync.clear(dv);
   await writeReport(adapter, device);
   return { books: man.books.length, downloaded: dl, changes: ch };
 }

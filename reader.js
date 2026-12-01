@@ -133,7 +133,7 @@ const Reader = {
     const R = this.cur; if (!R) return;
     clearInterval(R.timer); TTS.stop(); Aud.unbind(); if (R.k && R.k.destroy) R.k.destroy();
     const pct = (State.progress(R.book.id) || {}).pct || 0;
-    State.addLog(R.book.id, R.secs, R.pct0, pct); State.saveNow();
+    State.addLog(R.book.id, R.secs, R.pct0, pct); State.saveNow(); Sync.push("chiusura libro");
     Ink.unbind(); Ink.setOn(false); $("rPen").hidden = true;
     this.cur = null; $("selbar").hidden = true; $("ttsbar").hidden = true; $("rBody").innerHTML = "";
     if (!silent) { $("reader").hidden = true; $("shelf").hidden = false; if (typeof App !== "undefined") { App.render(); setTimeout(() => App.sync(false, true), 400); } }
@@ -141,7 +141,8 @@ const Reader = {
   save(pos, pct) { const R = this.cur; if (!R) return; State.setProgress(R.book.id, pos, pct); $("rStat").textContent = pct.toFixed(0) + "%"; $("rSlider").value = Math.round(pct * 10); },
 };
 $("rBack").onclick = () => Reader.close();
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") State.saveNow(); else if (typeof Aud !== "undefined") Aud.refresh(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") { State.saveNow(); Sync.push("app in background"); } else if (typeof Aud !== "undefined") Aud.refresh(); });
+window.addEventListener("pagehide", () => { State.saveNow(); Sync.push("pagehide"); });
 
 // ===================================================================== EPUB
 async function openEpub(R, buf) {

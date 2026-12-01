@@ -5,6 +5,7 @@ button{background:var(--card);color:var(--fg);border:1px solid var(--bd);border-
 button:active{background:var(--bd)}
 .bar{display:flex;gap:8px;align-items:center;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top));background:#171b25;position:sticky;top:0;z-index:5}
 .bar h1{font-size:19px;margin:0;flex:0 0 auto}.bar input{flex:1;min-width:0;background:var(--card);color:var(--fg);border:1px solid var(--bd);border-radius:10px;padding:9px;font-size:16px}
+#btnSync{position:relative}#syncdot{position:absolute;top:5px;right:5px;width:9px;height:9px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 2px #171b25}
 #syncmsg{padding:4px 12px;font-size:13px;color:var(--mut);min-height:22px}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;padding:10px 12px 40px}
 .card{background:var(--card);border-radius:10px;overflow:hidden;position:relative;border:1px solid var(--bd)}

@@ -8,7 +8,7 @@ const App = {
     return new DriveAdapter(localStorage.getItem("client_id") || CFG.CLIENT_ID, localStorage.getItem("folder") || CFG.FOLDER_NAME);
   },
   async init() {
-    await State.load();
+    await State.load(); Sync.paint();
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { });
     $("q").oninput = () => this.render();
     $("btnSync").onclick = () => this.sync(true);
@@ -16,12 +16,15 @@ const App = {
     await this.render();
     if (localStorage.getItem("gd_ok") || localStorage.getItem("test_base")) this.sync(false);
     // sincronizzazione periodica (impostabile): solo con l'app in primo piano, per non consumare batteria
+    window.addEventListener("online", () => { if (Sync.dirty() && !this.busy && (localStorage.getItem("gd_ok") || localStorage.getItem("test_base"))) this.sync(false, true); });
     setInterval(() => {
+      if (Sync.dirty() && document.visibilityState === "visible" && !this.busy && !Reader.cur) Sync.push("timer");
       const m = +(localStorage.getItem("autosync") ?? 30);
       if (!m || document.visibilityState !== "visible" || this.busy || !(localStorage.getItem("gd_ok") || localStorage.getItem("test_base"))) return;
       if (Date.now() - (this.lastSync || 0) >= m * 60000) this.sync(false, true);
     }, 60000);
     document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && Sync.dirty() && !this.busy) Sync.push("app in primo piano");
       const m = +(localStorage.getItem("autosync") ?? 30);
       if (m && document.visibilityState === "visible" && !this.busy && Date.now() - (this.lastSync || 0) >= m * 60000 && (localStorage.getItem("gd_ok") || localStorage.getItem("test_base"))) this.sync(false, true);
     });
