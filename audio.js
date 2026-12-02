@@ -68,6 +68,7 @@ const Aud = {
     let m = await DB.get("kv", "aud:" + this.bookId);
     const ix = this.idx[this.bookId];
     if (!m || (ix && m.upd !== ix.upd)) {
+      if (!ix) throw new Error("questo audio non è più su Drive");
       this.msg("Scarico l'indice audio…");
       const ad = await this.adapter(); m = await ad.readJson("audio/" + this.bookId, "audio.json");
       if (!m) throw new Error("audio.json non trovato su Drive");
@@ -79,6 +80,7 @@ const Aud = {
     const key = "aud:" + this.bookId + ":" + entry.file + ":" + (this.idx[this.bookId] || {}).upd;
     let bl = await DB.get("files", key);
     if (bl) return bl;
+    if (!(this.idx[this.bookId])) throw new Error("questo audio non è più su Drive");
     if (!quiet) this.msg("Scarico il capitolo…");
     const ad = await this.adapter(); bl = await ad.readBlob("audio/" + this.bookId, entry.file);
     for (const k of await DB.keys("files")) if (typeof k === "string" && k.startsWith("aud:" + this.bookId + ":" + entry.file + ":") && k !== key) await DB.del("files", k);
