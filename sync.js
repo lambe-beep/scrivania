@@ -205,7 +205,7 @@ const Sync = {
 async function runCommands(adapter, device) {
   let cmds = []; try { const f = await adapter.readJson("cmd", device + ".json"); cmds = (f && f.cmds) || []; } catch (e) { return 0; }
   const done = new Set((await DB.get("kv", "cmddone")) || []), nodl = new Set((await DB.get("kv", "nodl")) || []); let n = 0;
-  const delAud = async id => { for (const k of await DB.keys("files")) if (typeof k === "string" && k.startsWith("aud:" + id + ":")) await DB.del("files", k); };
+  const delAud = async id => { if (typeof Aud !== "undefined") await Aud.dropAudio(id); else for (const k of await DB.keys("files")) if (typeof k === "string" && k.startsWith("aud:" + id + ":")) await DB.del("files", k); };
   for (const c of cmds) {
     if (!c || !c.id || done.has(c.id)) continue;
     try {
@@ -226,6 +226,14 @@ async function runAudioReqs(adapter, device) {
   let rq = (await DB.get("kv", "audioreq")) || [], dirty = !!(await DB.get("kv", "audioreq_d"));
   if (st && Array.isArray(st.doneReqs)) { const dn = new Set(st.doneReqs), n = rq.length; rq = rq.filter(r => !dn.has(r.id)); if (rq.length !== n) { dirty = true; await DB.put("kv", "audioreq", rq); } }
   if (dirty) { await adapter.writeJson("req", device + ".json", { device, updated: nowIso(), reqs: rq }); await DB.put("kv", "audioreq_d", false); }
+}
+// audio scaricato di libri che non sono più nell'indice su Drive (cancellati dal minipc): via dal telefono
+async function purgeOrphanAudio(books) {
+  const ids = new Set(); let n = 0;
+  for (const k of await DB.keys("files")) if (typeof k === "string" && k.startsWith("aud:")) { const id = k.split(":")[1]; if (!books[id]) ids.add(id); }
+  for (const id of ids) { n += typeof Aud !== "undefined" ? await Aud.dropAudio(id) : 0; }
+  for (const k of await DB.keys("kv")) if (typeof k === "string" && k.startsWith("aud:") && !books[k.split(":")[1]]) await DB.del("kv", k);
+  return n;
 }
 async function writeReport(adapter, device) {
   try {
@@ -269,7 +277,8 @@ async function runSync(adapter, device, onMsg, interactive) {
   }
   for (const id of have.keys()) if (!wanted.has(id)) { await DB.del("books", id); await DB.del("files", id); await DB.del("covers", id); }
   try { const st = await adapter.readJson("", "settings.json"); if (st) { localStorage.setItem("pcsettings", JSON.stringify(st)); if (typeof Prefs !== "undefined") Prefs.pc = st; } } catch (e) { }
-  try { const ix = await adapter.readJson("audio", "index.json"); await DB.put("kv", "audioidx", ix && ix.books ? ix.books : {}); } catch (e) { }
+  try { const ix = await adapter.readJson("audio", "index.json"); await DB.put("kv", "audioidx", ix && ix.books ? ix.books : {});
+    if (ix && ix.books && typeof ix.books === "object") { const n = await purgeOrphanAudio(ix.books); if (n) onMsg("Audio non più su Drive: tolti " + n + " capitoli dal telefono"); } } catch (e) { }
   try { await runAudioReqs(adapter, device); } catch (e) { console.error("richieste audio", e); }
   onMsg("Unisco note e avanzamento…");
   let ch = 0;

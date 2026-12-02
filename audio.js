@@ -92,11 +92,19 @@ const Aud = {
   async showCache() { const c = await this.cacheInfo(); this.msg(c.n ? `Sul telefono: ${c.n} capitoli (${c.mb.toFixed(0)} MB)` : "Nessun audio salvato sul telefono: si scarica mentre ascolti"); },
   async clearCache(onlyBefore) {   // onlyBefore = indice del capitolo audio: elimina solo quelli precedenti
     const pre = "aud:" + this.bookId + ":"; let n = 0;
+    if (onlyBefore == null) this.release();
     const keep = new Set(); if (onlyBefore != null && this.meta) this.meta.chapters.forEach((c, i) => { if (i >= onlyBefore) keep.add(c.file); });
     for (const k of await DB.keys("files")) if (typeof k === "string" && k.startsWith(pre)) {
-      const f = k.slice(pre.length).split(":")[0]; if (keep.has(f) || (onlyBefore == null && this.a && !this.a.paused && this.meta && this.ci >= 0 && f === this.meta.chapters[this.ci].file)) continue;
+      const f = k.slice(pre.length).split(":")[0]; if (keep.has(f)) continue;
       await DB.del("files", k); n++;
     }
+    return n;
+  },
+  // ferma e scarica davvero il lettore audio (altrimenti il capitolo già caricato continua a suonare anche senza file)
+  release() { try { if (this.a) { this.a.pause(); this.a.removeAttribute("src"); this.a.load(); } if (this.url) { URL.revokeObjectURL(this.url); this.url = null; } } catch (e) { } clearTimeout(this.sleepT); this.ci = -1; this.map = null; this.lastPos = null; try { this.ui(); } catch (e) { } },
+  async dropAudio(id) {   // elimina dal telefono tutto l'audio scaricato di un libro
+    if (this.bookId === id) this.release();
+    let n = 0; for (const k of await DB.keys("files")) if (typeof k === "string" && k.startsWith("aud:" + id + ":")) { await DB.del("files", k); n++; }
     return n;
   },
   async cached(entry) { return !!(await DB.get("files", "aud:" + this.bookId + ":" + entry.file + ":" + (this.idx[this.bookId] || {}).upd)); },
