@@ -235,7 +235,7 @@ async function purgeOrphanAudio(books) {
   for (const k of await DB.keys("kv")) if (typeof k === "string" && k.startsWith("aud:") && !books[k.split(":")[1]]) await DB.del("kv", k);
   return n;
 }
-const APP_VER = "10";
+const APP_VER = "11";
 function logErr(where, m) {
   try { const l = JSON.parse(localStorage.getItem("errlog") || "[]"); l.unshift({ t: new Date().toISOString(), w: where, m: String(m && m.message || m).slice(0, 200) });
     localStorage.setItem("errlog", JSON.stringify(l.slice(0, 15))); } catch (e) { }

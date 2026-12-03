@@ -13,6 +13,7 @@ const App = {
     $("q").oninput = () => this.render();
     $("btnSync").onclick = () => this.sync(true);
     $("btnMenu").onclick = () => this.menu();
+    $("btnFt").onclick = () => FTS.ui();
     await this.render();
     if (localStorage.getItem("gd_ok") || localStorage.getItem("test_base")) this.sync(false);
     // sincronizzazione periodica (impostabile): solo con l'app in primo piano, per non consumare batteria
@@ -55,6 +56,7 @@ const App = {
       this.lastSync = Date.now(); try { localStorage.setItem("lastok", new Date().toISOString()); } catch (e) { }
       msg(`Sincronizzato ${new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })} — ${r.books} libri, ${r.downloaded} scaricati, ${r.changes} aggiornamenti`);
       await this.render();
+      FTS.update().catch(() => { });
     } catch (e) { console.error(e); logErr(bg ? "sync automatica" : "sync", e); msg((bg ? "Sincronizzazione automatica non riuscita: " : "Sincronizzazione non riuscita: ") + e.message); }
     this.busy = false; $("btnSync").disabled = false;
   },

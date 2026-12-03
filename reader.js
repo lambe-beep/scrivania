@@ -109,7 +109,7 @@ $("sheetX").onclick = closeSheet; $("sheet").onclick = e => { if (e.target.id ==
 // ===================================================================== lettore
 const Reader = {
   cur: null,
-  async open(book) {
+  async open(book, hit) {
     const blob = await DB.get("files", book.id);
     if (!blob) { alert("File non scaricato: sincronizza."); return; }
     this.close(true); TTS.wire(); Aud.wire(); Ink.unbind(); Ink.setOn(false); $("rPen").hidden = true;
@@ -123,6 +123,7 @@ const Reader = {
       if (book.fmt === "EPUB") R.k = await openEpub(R, buf);
       else if (book.fmt === "PDF") R.k = await openPdf(R, buf);
       else R.k = await openCbz(R, buf);
+      if (hit && R.jumpTo) setTimeout(() => { if (Reader.cur === R) R.jumpTo(hit.ch, hit.s, hit.e); }, 350);
     } catch (e) { console.error(e); alert("Impossibile aprire il libro: " + e.message); this.close(); }
   },
   tick() {
@@ -221,6 +222,7 @@ async function openEpub(R, buf) {
   function gotoHl(h) {
     openAt(h.ch, 0); setTimeout(() => rd.scrollToRange(h.start, h.end, h.ch), 160);
   }
+  R.jumpTo = (ch, s, e) => { Reader.markJump(); gotoHl({ ch, start: s, end: e }); };
 
   // --- selezione / tocchi
   let selTimer;
@@ -282,7 +284,7 @@ async function openEpub(R, buf) {
   $("sheetX").addEventListener("click", () => { R.noteEdit = false; });
 
   // --- barre
-  $("rToc").onclick = () => sheet("Indice", labels.map((l, i) => `<div class="row" data-i="${i}">${esc(l)}</div>`).join(""), b => { b.onclick = e => { const r = e.target.closest(".row"); if (r) { closeSheet(); Reader.markJump(); openAt(+r.dataset.i, 0); } }; });
+  $("rToc").onclick = () => sheet("Indice", '<div class="row" data-ft="1">🔎 Cerca nel testo del libro…</div>' + labels.map((l, i) => `<div class="row" data-i="${i}">${esc(l)}</div>`).join(""), b => { b.onclick = e => { const r = e.target.closest(".row"); if (!r) return; if (r.dataset.ft) { closeSheet(); FTS.ui(R.book.id); return; } closeSheet(); Reader.markJump(); openAt(+r.dataset.i, 0); }; });
   $("rAnn").onclick = () => {
     const hs = State.hlOf(R.book.id);
     sheet(`Note ed evidenziazioni (${hs.length})`, hs.map(h => `<div class="row" data-u="${h.uid}" style="display:flex;align-items:center;gap:6px"><div class="go" style="flex:1;min-width:0"><span class="sw" style="background:${hexOk(h.color)}"></span>${esc(h.text.slice(0, 160))}<small>${esc(labels[h.ch] || "")}${h.note ? " — " + esc(h.note) : ""}</small></div><button class="ed" title="Modifica" style="padding:8px 10px">✎</button><button class="dl" title="Elimina" style="padding:8px 10px">🗑</button></div>`).join("") || "<div class='row'>Nessuna.</div>",
@@ -461,6 +463,7 @@ async function openPdf(R, buf) {
   const p1 = await pdf.getPage(1), vp1 = p1.getViewport({ scale: 1 });
   let pages = [], page = Math.min(N - 1, Math.max(0, (R.saved && R.saved.page) || 0)), io = null, lastSaved = -1;
   R.goPos = p => go(p.page || 0); R.lab = p => "pagina " + ((p.page || 0) + 1);
+  R.jumpTo = ch => { Reader.markJump(); go(ch); };
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const width = () => Math.max(200, wrap.clientWidth * Prefs.d.zoom / 100);
   async function render(i) {
