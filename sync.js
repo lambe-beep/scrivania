@@ -235,6 +235,11 @@ async function purgeOrphanAudio(books) {
   for (const k of await DB.keys("kv")) if (typeof k === "string" && k.startsWith("aud:") && !books[k.split(":")[1]]) await DB.del("kv", k);
   return n;
 }
+const APP_VER = "10";
+function logErr(where, m) {
+  try { const l = JSON.parse(localStorage.getItem("errlog") || "[]"); l.unshift({ t: new Date().toISOString(), w: where, m: String(m && m.message || m).slice(0, 200) });
+    localStorage.setItem("errlog", JSON.stringify(l.slice(0, 15))); } catch (e) { }
+}
 async function writeReport(adapter, device) {
   try {
     const books = new Map((await DB.all("books")).map(b => [b.id, b])), bk = [], au = {};
@@ -246,7 +251,8 @@ async function writeReport(adapter, device) {
     let usage = 0, quota = 0; try { const e = await navigator.storage.estimate(); usage = e.usage || 0; quota = e.quota || 0; } catch (e) { }
     await adapter.writeJson("devices", device + ".json", { device, updated: nowIso(), usage, quota, books: bk,
       audio: Object.values(au).map(a => ({ ...a, title: (books.get(a.id) || {}).title || "" })), nodl: (await DB.get("kv", "nodl")) || [],
-      done: ((await DB.get("kv", "cmddone")) || []) });
+      done: ((await DB.get("kv", "cmddone")) || []), app: APP_VER, lastOk: nowIso(),
+      lastErr: (() => { try { return (JSON.parse(localStorage.getItem("errlog") || "[]")[0]) || null; } catch (e) { return null; } })() });
   } catch (e) { console.error("report", e); }
 }
 
@@ -255,7 +261,7 @@ async function runSync(adapter, device, onMsg, interactive) {
   await adapter.ready(interactive);
   const man = await adapter.readJson("", "manifest.json");
   if (!man) throw new Error("manifest.json non trovato: sincronizza prima dal minipc");
-  try { await runCommands(adapter, device); } catch (e) { console.error(e); }
+  try { await runCommands(adapter, device); } catch (e) { console.error(e); logErr("comandi", e); }
   const nodl = new Set((await DB.get("kv", "nodl")) || []);
   const local = await DB.all("books"), have = new Map(local.map(b => [b.id, b]));
   const wanted = new Set(man.books.map(b => b.id));
@@ -279,7 +285,7 @@ async function runSync(adapter, device, onMsg, interactive) {
   try { const st = await adapter.readJson("", "settings.json"); if (st) { localStorage.setItem("pcsettings", JSON.stringify(st)); if (typeof Prefs !== "undefined") Prefs.pc = st; } } catch (e) { }
   try { const ix = await adapter.readJson("audio", "index.json"); await DB.put("kv", "audioidx", ix && ix.books ? ix.books : {});
     if (ix && ix.books && typeof ix.books === "object") { const n = await purgeOrphanAudio(ix.books); if (n) onMsg("Audio non più su Drive: tolti " + n + " capitoli dal telefono"); } } catch (e) { }
-  try { await runAudioReqs(adapter, device); } catch (e) { console.error("richieste audio", e); }
+  try { await runAudioReqs(adapter, device); } catch (e) { console.error("richieste audio", e); logErr("richieste audio", e); }
   onMsg("Unisco note e avanzamento…");
   let ch = 0;
   const mine = device + ".json";

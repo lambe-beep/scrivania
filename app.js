@@ -52,10 +52,10 @@ const App = {
     try {
       const ad = this.getAdapter(); if (bg) ad.noRefresh = true;
       const r = await runSync(ad, this.device(), msg, interactive);
-      this.lastSync = Date.now();
+      this.lastSync = Date.now(); try { localStorage.setItem("lastok", new Date().toISOString()); } catch (e) { }
       msg(`Sincronizzato ${new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })} — ${r.books} libri, ${r.downloaded} scaricati, ${r.changes} aggiornamenti`);
       await this.render();
-    } catch (e) { console.error(e); msg((bg ? "Sincronizzazione automatica non riuscita: " : "Sincronizzazione non riuscita: ") + e.message); }
+    } catch (e) { console.error(e); logErr(bg ? "sync automatica" : "sync", e); msg((bg ? "Sincronizzazione automatica non riuscita: " : "Sincronizzazione non riuscita: ") + e.message); }
     this.busy = false; $("btnSync").disabled = false;
   },
   async spaceSheet() {
@@ -81,6 +81,33 @@ const App = {
       };
     });
   },
+  async statusSheet() {
+    const dt = s => { if (!s) return "mai"; const d = new Date(s); return isNaN(d) ? "?" : d.toLocaleString("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); };
+    const mb = n => n >= 1048576 ? (n / 1048576).toFixed(n >= 104857600 ? 0 : 1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+    let tok = null; try { tok = JSON.parse(localStorage.getItem("gd_tok") || "null"); } catch (e) { }
+    const sess = !localStorage.getItem("gd_ok") ? "non collegato a Google" : (tok && tok.e > Date.now() ? "attiva (rinnovo automatico)" : "da rinnovare al prossimo sync");
+    let errs = []; try { errs = JSON.parse(localStorage.getItem("errlog") || "[]"); } catch (e) { }
+    const rq = (await DB.get("kv", "audioreq")) || [], st = (await DB.get("kv", "audiost")) || { books: {} };
+    const act = Object.values(st.books || {}).filter(x => x.state === "queued" || x.state === "running").length;
+    let u = 0, q = 0; try { const e = await navigator.storage.estimate(); u = e.usage || 0; q = e.quota || 0; } catch (e) { }
+    const n = (await DB.all("books")).length, last = localStorage.getItem("lastok");
+    const age = last ? Math.floor((Date.now() - new Date(last)) / 86400000) : null;
+    const h = `<div class="set"><div class="row">Versione app<small style="display:block">${APP_VER} · dispositivo ${esc(this.device())}</small></div>
+      <div class="row">Ultima sincronizzazione riuscita<small style="display:block">${dt(last)}${age !== null && age >= 2 ? " ⚠️ " + age + " giorni fa" : ""}</small></div>
+      <div class="row">Accesso a Google<small style="display:block">${sess}</small></div>
+      <div class="row">Libri sul telefono<small style="display:block">${n} nel catalogo · app ${mb(u)}${q ? " su " + mb(q) : ""}</small></div>
+      <div class="row">Audio<small style="display:block">${rq.length} richieste in attesa di invio · ${act} in coda/lavorazione sul minipc</small></div>
+      <div class="row">Ultimi errori<small style="display:block">${errs.length ? errs.map(x => dt(x.t) + " · " + esc(x.w) + ": " + esc(x.m)).join("<br>") : "nessuno"}</small></div>
+      <div class="btns"><button id="stRef">Aggiorna app</button><button id="stClr">Cancella errori</button></div>
+      <p style="font-size:12px;opacity:.7">"Aggiorna app" scarica l'ultima versione dal sito e riavvia. Libri, note e audio scaricati restano.</p></div>`;
+    sheet("Stato", h, b => {
+      b.querySelector("#stClr").onclick = () => { localStorage.removeItem("errlog"); closeSheet(); this.statusSheet(); };
+      b.querySelector("#stRef").onclick = async () => {
+        try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); for (const k of await caches.keys()) await caches.delete(k); } catch (e) { }
+        location.reload();
+      };
+    });
+  },
   menu() {
     const cid = localStorage.getItem("client_id") || CFG.CLIENT_ID, folder = localStorage.getItem("folder") || CFG.FOLDER_NAME;
     sheet("Impostazioni", `<div class="set"><label>Nome dispositivo<input id="mDev" type="text" value="${esc(this.device())}"></label>
@@ -88,11 +115,12 @@ const App = {
       <label>Sincronizzazione automatica mentre l'app è aperta<select id="mAuto">${[[0, "Mai (solo apertura e chiusura libro)"], [10, "Ogni 10 minuti"], [20, "Ogni 20 minuti"], [30, "Ogni 30 minuti"], [60, "Ogni ora"]].map(([v, l]) => `<option value="${v}" ${v === +(localStorage.getItem("autosync") ?? 30) ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label>ID cliente Google<input id="mCid" type="text" value="${esc(cid)}" style="width:55%"></label>
       <div class="btns"><button id="mSave">Salva</button><button id="mOut">Scollega Google</button></div>
-      <div class="btns"><button id="mSpace">Spazio sul telefono…</button></div>
+      <div class="btns"><button id="mSpace">Spazio sul telefono…</button><button id="mStat">Stato…</button></div>
       <p style="color:var(--mut);font-size:13px">I libri e le note sono salvati su questo dispositivo: puoi leggere anche offline. La sincronizzazione richiede la connessione.</p></div>`, b => {
       b.querySelector("#mSave").onclick = () => { localStorage.setItem("device", b.querySelector("#mDev").value.trim().replace(/[^\w-]/g, "") || this.device());
         localStorage.setItem("folder", b.querySelector("#mFol").value.trim()); localStorage.setItem("client_id", b.querySelector("#mCid").value.trim()); localStorage.setItem("autosync", b.querySelector("#mAuto").value); closeSheet(); };
       b.querySelector("#mSpace").onclick = () => { closeSheet(); this.spaceSheet(); };
+      b.querySelector("#mStat").onclick = () => { closeSheet(); this.statusSheet(); };
       b.querySelector("#mOut").onclick = () => { ["gd_ok","gd_tok","gd_user"].forEach(k => localStorage.removeItem(k)); closeSheet(); };
     });
   },
