@@ -3,7 +3,7 @@
 // Catalogo dei libri di carta: scansione ISBN con la fotocamera, inserimento a mano, Luogo + Posizione.
 // Dati nel telefono: DB kv "fisici". Sincronizzazione: cartella Drive "fisici" (un file per dispositivo + pc.json scritto dal minipc).
 const Fis = {
-  S: null, hold: false, stream: null, timer: null, ret: "list", editId: null, lastId: null, _pt: null,
+  S: null, hold: false, lastPh: null, stream: null, timer: null, ret: "list", editId: null, lastId: null, _pt: null,
   async load() {
     if (!this.S) { this.S = (await DB.get("kv", "fisici")) || { items: {}, luogo: "", pos: "", dirty: false }; if (!this.S.items) this.S.items = {}; }
     return this.S;
@@ -52,10 +52,18 @@ const Fis = {
     return out;
   },
   // ---------- sincronizzazione
+  // carica su Drive le foto delle copertine non ancora inviate (una per file, in "fotocop"); poi le toglie dal telefono
+  async upPhotos(ad) {
+    for (const r of Object.values(this.S.items)) {
+      if (!r.fid || r.del) continue;
+      const k = "fisfoto:" + r.fid, jpg = await DB.get("kv", k); if (!jpg) continue;
+      await ad.writeJson("fotocop", r.fid + ".json", { id: r.id, fid: r.fid, jpg }); await DB.del("kv", k);
+    }
+  },
   async push() {
     await this.load(); if (!this.S.dirty || navigator.onLine === false) return false;
     const ad = App.getAdapter(); ad.noRefresh = true;
-    try { await ad.ready(false); await ad.writeJson("fisici", App.device() + ".json", { device: App.device(), updated: nowIso(), items: Object.values(this.S.items) }); this.S.dirty = false; await this.save(); return true; }
+    try { await ad.ready(false); await this.upPhotos(ad); await ad.writeJson("fisici", App.device() + ".json", { device: App.device(), updated: nowIso(), items: Object.values(this.S.items) }); this.S.dirty = false; await this.save(); return true; }
     catch (e) { return false; }
   },
   async sync(adapter, device, onMsg) {
@@ -70,6 +78,7 @@ const Fis = {
       try { const m = await this.lookup(r.isbn); r.pend = false; if (m) { Object.assign(r, { titolo: m.titolo, autore: m.autore, editore: m.editore, anno: m.anno, cover: m.cover }); r.ver = false; } r.upd = nowIso(); this.S.dirty = true; ch++; }
       catch (e) { break; }
     }
+    try { await this.upPhotos(adapter); } catch (e) { }
     if (this.S.dirty || ch) await adapter.writeJson("fisici", device + ".json", { device, updated: nowIso(), items: Object.values(this.S.items) });
     this.S.dirty = false; await this.save();
     if (this.root && !this.root.hidden) this.renderList();
@@ -89,7 +98,7 @@ const Fis = {
 #fis .fr{display:flex;gap:10px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--bd)}
 #fis .fr img,#fis .fr .nc{width:38px;height:56px;object-fit:cover;border-radius:4px;background:#111;flex:0 0 auto}
 #fis .fr .tx{flex:1;min-width:0;font-size:15px}#fis .fr small{display:block;color:var(--mut);font-size:12px;margin-top:2px}
-#fis .bd{display:inline-block;background:#6b4e00;color:#ffd666;border-radius:6px;font-size:11px;padding:0 5px;margin-left:6px}
+#fis .bd.ph{background:#7a3d00;color:#ffd0a0}#fis .bd{display:inline-block;background:#6b4e00;color:#ffd666;border-radius:6px;font-size:11px;padding:0 5px;margin-left:6px}
 #fis .frm label{display:block;font-size:12px;color:var(--mut);margin-top:8px}
 #fis .btns{display:flex;gap:8px;margin-top:12px}#fis .btns button{flex:1}
 #fis .card2{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px;margin:8px 0}`;
@@ -101,7 +110,7 @@ const Fis = {
     d.innerHTML = `<header class="bar"><button id="fBack">‹</button><h1 id="fTit" style="flex:1">Libri cartacei</h1></header>
 <div class="pos"><label>Luogo<input id="fLuogo" list="fLuoghi" placeholder="es. casa, studio" autocomplete="off"></label><label>Posizione<input id="fPos" list="fPosiz" placeholder="es. scaffale 2, ripiano 3" autocomplete="off"></label></div>
 <datalist id="fLuoghi"></datalist><datalist id="fPosiz"></datalist>
-<div class="act"><button id="fScan">📷 Scansiona</button><button id="fMan">✍ A mano</button><button id="fLst">📚 Elenco</button></div>
+<div class="act"><button id="fScan">📷 Scansiona</button><button id="fFoto">📸 Copertina</button><button id="fMan">✍ A mano</button><button id="fLst">📚 Elenco</button></div><input type="file" id="fFile" accept="image/*" capture="environment" hidden>
 <div class="pane" id="fScanP" hidden><video id="fVid" playsinline muted></video><canvas id="fCv" hidden></canvas><div class="fmsg" id="fMsg"></div><div id="fCard"></div><div id="fLast"></div></div>
 <div class="pane" id="fFormP" hidden></div>
 <div class="pane" id="fListP"><input id="fQ" type="search" placeholder="Cerca titolo, autore, ISBN, luogo…" style="margin:6px 0"><div class="fmsg" id="fCnt"></div><div id="fRows"></div></div>`;
@@ -110,7 +119,7 @@ const Fis = {
     $f("fBack").onclick = () => this.close();
     $f("fLuogo").oninput = async () => { this.S.luogo = $f("fLuogo").value.trim(); await this.save(); this.lists(); };
     $f("fPos").oninput = async () => { this.S.pos = $f("fPos").value.trim(); await this.save(); };
-    $f("fScan").onclick = () => this.showScan(); $f("fMan").onclick = () => this.showForm(null, "list"); $f("fLst").onclick = () => this.showList();
+    $f("fScan").onclick = () => this.showScan(); $f("fFoto").onclick = () => $f("fFile").click(); $f("fFile").onchange = e => this.onPhoto(e); $f("fMan").onclick = () => this.showForm(null, "list"); $f("fLst").onclick = () => this.showList();
     $f("fQ").oninput = () => this.renderList();
   },
   lists() {
@@ -131,11 +140,12 @@ const Fis = {
     const q = this.root.querySelector("#fQ").value.toLowerCase().split(/\s+/).filter(Boolean), all = this.list();
     const rows = all.filter(x => { const h = [x.titolo, x.autore, x.isbn, x.luogo, x.posizione, x.editore].join(" ").toLowerCase(); return q.every(w => h.includes(w)); })
       .sort((a, b) => (a.titolo || "").localeCompare(b.titolo || "", "it"));
-    this.root.querySelector("#fCnt").textContent = `${rows.length} di ${all.length} libri`;
+    const att = all.filter(x => x.ric == 1).length;
+    this.root.querySelector("#fCnt").textContent = `${rows.length} di ${all.length} libri` + (att ? ` · 📸 ${att} copertine in attesa di riconoscimento sul PC` : "");
     const box = this.root.querySelector("#fRows"); box.innerHTML = "";
     for (const x of rows.slice(0, 300)) {
       const r = document.createElement("div"); r.className = "fr";
-      r.innerHTML = `${x.cover ? `<img src="${esc(x.cover)}" loading="lazy" alt="">` : '<div class="nc"></div>'}<div class="tx">${esc(x.titolo || "(senza titolo)")}${x.ver ? '<span class="bd">da verificare</span>' : ""}<small>${esc(x.autore)}</small><small>📍 ${esc([x.luogo, x.posizione].filter(Boolean).join(" › ") || "posizione non indicata")}</small></div>`;
+      r.innerHTML = `${x.cover ? `<img src="${esc(x.cover)}" loading="lazy" alt="">` : '<div class="nc"></div>'}<div class="tx">${esc(x.titolo || (x.ric == 1 ? "(copertina in attesa del PC)" : x.ric == 2 ? "(copertina non letta: scrivi il titolo)" : "(senza titolo)"))}${x.ric == 1 ? '<span class="bd ph">📸 in attesa</span>' : x.ver ? '<span class="bd">da verificare</span>' : ""}<small>${esc(x.autore)}</small><small>📍 ${esc([x.luogo, x.posizione].filter(Boolean).join(" › ") || "posizione non indicata")}</small></div>`;
       r.onclick = () => this.showForm(x.id, "list"); box.appendChild(r);
     }
     if (rows.length > 300) box.insertAdjacentHTML("beforeend", `<div class="fmsg">Altri ${rows.length - 300}: restringi la ricerca.</div>`);
@@ -163,6 +173,7 @@ const Fis = {
       const r = id ? this.S.items[id] : this.newRec({});
       Object.assign(r, { titolo: t, autore: g("mA").value.trim(), editore: g("mE").value.trim(), anno: g("mY").value.trim(), isbn: g("mI").value.replace(/[^\dXx]/g, ""), cover,
         luogo: g("mL").value.trim(), posizione: g("mP").value.trim(), ver: !picked });
+      if (t) r.ric = 0;
       if (!id) { this.S.luogo = r.luogo; this.S.pos = r.posizione; this.root.querySelector("#fLuogo").value = r.luogo; this.root.querySelector("#fPos").value = r.posizione; }
       await this.put(r); this.lists(); this.afterForm(true);
     };
@@ -170,6 +181,24 @@ const Fis = {
   },
   afterForm(saved) {
     if (this.ret === "scan") { this.showScan(); if (saved) this.msg("✓ Salvato"); } else this.showList();
+  },
+  // ---------- foto della copertina (il PC la legge con Ollama)
+  async shrink(file, max = 1024) {
+    let bm; try { bm = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+    catch (e) { bm = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(file); }); }
+    const w0 = bm.width || bm.naturalWidth, h0 = bm.height || bm.naturalHeight, k = Math.min(1, max / Math.max(w0, h0));
+    const cv = document.createElement("canvas"); cv.width = Math.round(w0 * k); cv.height = Math.round(h0 * k);
+    cv.getContext("2d").drawImage(bm, 0, 0, cv.width, cv.height); if (bm.close) bm.close();
+    return cv.toDataURL("image/jpeg", 0.85).split(",")[1];
+  },
+  async onPhoto(e) {
+    const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return;
+    this.pane("fListP"); const cnt = this.root.querySelector("#fCnt"); cnt.textContent = "Salvo la foto…";
+    try {
+      const jpg = await this.shrink(f), r = this.newRec({ ver: true }); r.ric = 1; r.fid = r.id;
+      await DB.put("kv", "fisfoto:" + r.fid, jpg); await this.put(r); this.lists();
+      this.renderList(); cnt.textContent = "✓ Foto salvata: il PC la riconoscerà. " + cnt.textContent;
+    } catch (er) { cnt.textContent = "Foto non riuscita (" + (er.message || er) + ")."; }
   },
   // ---------- scansione
   msg(t) { const m = this.root.querySelector("#fMsg"); if (m) m.textContent = t; },

@@ -148,7 +148,7 @@ class DriveAdapter {
       if (this.ids[path] !== undefined) { parent = this.ids[path]; continue; }
       const ch = await this._children(parent); const f = ch.find(x => x.name === p && x.mimeType.endsWith("folder"));
       if (f) { parent = this.ids[path] = f.id; continue; }
-      if (path !== "state" && path !== "devices" && path !== "cmd" && path !== "req" && path !== "fisici") throw new Error(`Sottocartella ${path} mancante`);
+      if (path !== "state" && path !== "devices" && path !== "cmd" && path !== "req" && path !== "fisici" && path !== "fotocop") throw new Error(`Sottocartella ${path} mancante`);
       const j = await (await this._api("/drive/v3/files?fields=id", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: p, mimeType: "application/vnd.google-apps.folder", parents: [parent] }) })).json();
       parent = this.ids[path] = j.id;
@@ -235,7 +235,7 @@ async function purgeOrphanAudio(books) {
   for (const k of await DB.keys("kv")) if (typeof k === "string" && k.startsWith("aud:") && !books[k.split(":")[1]]) await DB.del("kv", k);
   return n;
 }
-const APP_VER = "12";
+const APP_VER = "13";
 function logErr(where, m) {
   try { const l = JSON.parse(localStorage.getItem("errlog") || "[]"); l.unshift({ t: new Date().toISOString(), w: where, m: String(m && m.message || m).slice(0, 200) });
     localStorage.setItem("errlog", JSON.stringify(l.slice(0, 15))); } catch (e) { }
