@@ -170,6 +170,10 @@ const Fis = {
     if (id) g("mDel").onclick = async () => { if (!confirm("Eliminare questo libro dal catalogo?")) return; const r = this.S.items[id]; r.del = true; await this.put(r); this.lists(); this.afterForm(); };
     g("mOk").onclick = async () => {
       const t = g("mT").value.trim(); if (!t && !g("mI").value.trim()) { g("mT").focus(); return; }
+      if (!id) {                                                   // libro nuovo: avvisa se esiste gia'
+        const dup = this.findDup(t, g("mA").value, g("mI").value);
+        if (dup && !confirm(`Già in catalogo: «${dup.titolo}»${dup.autore ? " di " + dup.autore : ""}\n📍 ${[dup.luogo, dup.posizione].filter(Boolean).join(" › ") || "posizione non indicata"}\n\nAggiungere un'altra copia?`)) return;
+      }
       const r = id ? this.S.items[id] : this.newRec({});
       Object.assign(r, { titolo: t, autore: g("mA").value.trim(), editore: g("mE").value.trim(), anno: g("mY").value.trim(), isbn: g("mI").value.replace(/[^\dXx]/g, ""), cover,
         luogo: g("mL").value.trim(), posizione: g("mP").value.trim(), ver: !picked });
@@ -178,6 +182,14 @@ const Fis = {
       await this.put(r); this.lists(); this.afterForm(true);
     };
     if (!id && !x.titolo) g("mT").focus();
+  },
+  // stesso ISBN, oppure stesso titolo (e autore, se indicati in entrambi)
+  findDup(t, a, isbn) {
+    const nz = s => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const au = s => nz(s).split(" ").filter(w => w.length > 1).sort().join(" ");
+    const di = (isbn || "").replace(/[^\dXx]/g, ""), nt = nz(t), na = au(a);
+    return this.list().find(x => (di.length >= 10 && (x.isbn || "").replace(/[^\dXx]/g, "") === di) ||
+      (nt && nz(x.titolo) === nt && (!na || !au(x.autore) || au(x.autore) === na))) || null;
   },
   afterForm(saved) {
     if (this.ret === "scan") { this.showScan(); if (saved) this.msg("✓ Salvato"); } else this.showList();
