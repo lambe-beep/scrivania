@@ -7,9 +7,25 @@ const App = {
     if (t) return new HttpAdapter(t);
     return new DriveAdapter(localStorage.getItem("client_id") || CFG.CLIENT_ID, localStorage.getItem("folder") || CFG.FOLDER_NAME);
   },
+  // quando dal PC arriva una versione nuova, compare un avviso: un tocco e l'app si ricarica
+  watchUpdates() {
+    const sw = navigator.serviceWorker;
+    let had = !!sw.controller;                       // alla prima installazione non avvisa
+    sw.addEventListener("controllerchange", () => { if (had) this.updateBanner(); had = true; });
+    sw.register("sw.js").then(reg => {
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => { }); });
+    }).catch(() => { });
+  },
+  updateBanner() {
+    if (document.getElementById("updBar")) return;
+    const b = document.createElement("button"); b.id = "updBar"; b.textContent = "Nuova versione installata · tocca per ricaricare";
+    b.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;z-index:99999;padding:13px;border:0;border-radius:10px;background:#e8890c;color:#fff;font-weight:bold;font-size:15px;box-shadow:0 3px 12px rgba(0,0,0,.4)";
+    b.onclick = () => location.reload();
+    document.body.appendChild(b);
+  },
   async init() {
     await State.load(); Sync.paint();
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { });
+    if ("serviceWorker" in navigator) this.watchUpdates();
     $("q").oninput = () => this.render();
     $("btnSync").onclick = () => this.sync(true);
     $("btnMenu").onclick = () => this.menu();
