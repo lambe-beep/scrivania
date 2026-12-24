@@ -131,16 +131,91 @@ const App = {
     sheet("Impostazioni", `<div class="set"><label>Nome dispositivo<input id="mDev" type="text" value="${esc(this.device())}"></label>
       <label>Cartella su Drive<input id="mFol" type="text" value="${esc(folder)}"></label>
       <label>Sincronizzazione automatica mentre l'app è aperta<select id="mAuto">${[[0, "Mai (solo apertura e chiusura libro)"], [10, "Ogni 10 minuti"], [20, "Ogni 20 minuti"], [30, "Ogni 30 minuti"], [60, "Ogni ora"]].map(([v, l]) => `<option value="${v}" ${v === +(localStorage.getItem("autosync") ?? 30) ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label>Invio del punto mentre leggi<select id="mLive">${[[0, "Solo alla chiusura del libro"], [30, "Ogni 30 secondi"], [60, "Ogni minuto"], [120, "Ogni 2 minuti"], [300, "Ogni 5 minuti"]].map(([v, l]) => `<option value="${v}" ${v === Live.every() ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label>ID cliente Google<input id="mCid" type="text" value="${esc(cid)}" style="width:55%"></label>
       <div class="btns"><button id="mSave">Salva</button><button id="mOut">Scollega Google</button></div>
       <div class="btns"><button id="mSpace">Spazio sul telefono…</button><button id="mStat">Stato…</button></div>
       <p style="color:var(--mut);font-size:13px">I libri e le note sono salvati su questo dispositivo: puoi leggere anche offline. La sincronizzazione richiede la connessione.</p></div>`, b => {
       b.querySelector("#mSave").onclick = () => { localStorage.setItem("device", b.querySelector("#mDev").value.trim().replace(/[^\w-]/g, "") || this.device());
-        localStorage.setItem("folder", b.querySelector("#mFol").value.trim()); localStorage.setItem("client_id", b.querySelector("#mCid").value.trim()); localStorage.setItem("autosync", b.querySelector("#mAuto").value); closeSheet(); };
+        localStorage.setItem("folder", b.querySelector("#mFol").value.trim()); localStorage.setItem("client_id", b.querySelector("#mCid").value.trim()); localStorage.setItem("autosync", b.querySelector("#mAuto").value); localStorage.setItem("livesec", b.querySelector("#mLive").value); closeSheet(); };
       b.querySelector("#mSpace").onclick = () => { closeSheet(); this.spaceSheet(); };
       b.querySelector("#mStat").onclick = () => { closeSheet(); this.statusSheet(); };
       b.querySelector("#mOut").onclick = () => { ["gd_ok","gd_tok","gd_user"].forEach(k => localStorage.removeItem(k)); closeSheet(); };
     });
   },
 };
+// ---------- sincronizzazione del punto di lettura mentre si legge
+const Live = {
+  last: 0, snooze: 0, checking: false,
+  every() { return +(localStorage.getItem("livesec") ?? 60); },
+  linked() { return !!(localStorage.getItem("gd_ok") || localStorage.getItem("test_base")); },
+  online() { return navigator.onLine !== false && this.linked(); },
+  expired() {
+    if (localStorage.getItem("test_base")) return false;
+    try { const j = JSON.parse(localStorage.getItem("gd_tok") || "null"); return !j || Date.now() >= j.e - 30000; } catch (e) { return true; }
+  },
+  async send(why) {
+    if (!this.online() || !Sync.dirty()) return;
+    if (this.expired()) return this.askLogin();
+    this.last = Date.now();
+    await Sync.push(why);
+  },
+  tick() {
+    const s = this.every();
+    if (s && Reader.cur && document.visibilityState === "visible" && Date.now() - this.last >= s * 1000) this.send("lettura");
+  },
+  bar(id, html) {
+    let d = document.getElementById(id);
+    if (!d) {
+      d = document.createElement("div"); d.id = id;
+      d.style.cssText = "position:fixed;left:12px;right:12px;top:64px;z-index:99998;padding:10px 12px;border-radius:10px;background:#e8890c;color:#fff;font-weight:bold;font-size:14px;box-shadow:0 3px 12px rgba(0,0,0,.4);display:flex;gap:8px;align-items:center";
+      document.body.appendChild(d);
+    }
+    d.innerHTML = `<span style="flex:1">${html}</span><button class="ok" style="padding:8px 12px"></button><button class="no" style="padding:8px 12px">✕</button>`;
+    return d;
+  },
+  drop(id) { const d = document.getElementById(id); if (d) d.remove(); },
+  // l'accesso Google dura un'ora e si rinnova solo con un tocco: avvisa invece di fallire in silenzio
+  askLogin() {
+    if (Date.now() < this.snooze || document.getElementById("liveLogin")) return;
+    const ad = App.getAdapter(); if (ad._gis) ad._gis().catch(() => { });   // caricato prima, cosi' la finestra Google si apre al tocco
+    const d = this.bar("liveLogin", "Accesso Google scaduto: il punto non viene inviato");
+    const ok = d.querySelector(".ok"); ok.textContent = "Rinnova";
+    ok.onclick = async () => {
+      try { await ad.ready(true); this.drop("liveLogin"); await this.send("accesso rinnovato"); if (Reader.cur) this.check(); }
+      catch (e) { logErr("rinnovo accesso", e); }
+    };
+    d.querySelector(".no").onclick = () => { this.snooze = Date.now() + 15 * 60000; this.drop("liveLogin"); };
+  },
+  // un altro dispositivo e' andato avanti (o indietro) in questo libro dopo l'ultima lettura fatta qui?
+  async check() {
+    const R = Reader.cur; if (!R || this.checking || !this.online()) return;
+    if (this.expired()) return this.askLogin();
+    this.checking = true;
+    try {
+      const ad = App.getAdapter(); ad.noRefresh = true; await ad.ready(false);
+      const mine = App.device() + ".json", id = R.book.id; let best = null;
+      for (const f of await ad.list("state")) {
+        if (!f.name.endsWith(".json") || f.name === mine) continue;
+        const r = await ad.readJson("state", f.name), p = r && r.books && r.books[id];
+        if (p && p.pos && (!best || p.upd > best.upd)) best = { ...p, dev: r.device };
+      }
+      const here = State.progress(id);
+      if (!best || Reader.cur !== R || (here && (best.upd <= here.upd || Math.abs(best.pct - here.pct) < 0.3))) return;
+      const d = this.bar("livePos", `Su ${esc(best.dev === "pc" ? "minipc" : best.dev || "altro dispositivo")} sei al ${(+best.pct).toFixed(0)}%`);
+      const ok = d.querySelector(".ok"); ok.textContent = "Vai lì";
+      ok.onclick = () => { this.drop("livePos"); if (Reader.cur !== R) return; R.hasMoved = true; Hist.goto(R, best, R.cp, "ritorno"); };
+      d.querySelector(".no").onclick = () => this.drop("livePos");
+    } catch (e) { console.warn("controllo posizione", e.message); }
+    finally { this.checking = false; }
+  },
+};
+(function () {
+  const open = Reader.open, close = Reader.close;
+  Reader.open = async function (book, hit) { Live.drop("livePos"); await open.call(this, book, hit); Live.last = Date.now(); if (this.cur && !hit) Live.check(); };
+  Reader.close = function (silent) { Live.drop("livePos"); return close.call(this, silent); };
+  setInterval(() => Live.tick(), 10000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Reader.cur) Live.check(); });
+  window.addEventListener("online", () => { if (Reader.cur) Live.send("rete tornata"); });
+})();
 App.init();

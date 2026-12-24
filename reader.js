@@ -115,7 +115,7 @@ const Reader = {
     this.close(true); TTS.wire(); Aud.wire(); Ink.unbind(); Ink.setOn(false); $("rPen").hidden = true;
     $("shelf").hidden = true; $("reader").hidden = false; $("rTitle").textContent = book.title; $("rBody").innerHTML = "";
     const saved = State.progress(book.id);
-    const R = this.cur = { book, saved: saved && saved.pos, pct0: saved ? saved.pct : 0, secs: 0, last: Date.now(), tts: null };
+    const R = this.cur = { book, saved: saved && saved.pos, pct0: saved ? saved.pct : 0, secs: 0, last: Date.now(), openedAt: Date.now(), tts: null };
     R.timer = setInterval(() => this.tick(), 1000);
     ["touchstart", "scroll", "click"].forEach(ev => document.addEventListener(ev, () => { R.last = Date.now(); }, { passive: true, capture: true }));
     try {
@@ -139,7 +139,14 @@ const Reader = {
     this.cur = null; $("selbar").hidden = true; $("ttsbar").hidden = true; $("rBody").innerHTML = "";
     if (!silent) { $("reader").hidden = true; $("shelf").hidden = false; if (typeof App !== "undefined") { App.render(); setTimeout(() => App.sync(false, true), 400); } }
   },
-  save(pos, pct) { const R = this.cur; if (!R) return; State.setProgress(R.book.id, pos, pct); $("rStat").textContent = pct.toFixed(0) + "%"; $("rSlider").value = Math.round(pct * 10); },
+  save(pos, pct) { const R = this.cur; if (!R) return; if (this.moved(R, pos, pct)) State.setProgress(R.book.id, pos, pct); $("rStat").textContent = pct.toFixed(0) + "%"; $("rSlider").value = Math.round(pct * 10); },
+  // false finche' si e' ancora nel punto in cui il libro e' stato aperto
+  moved(R, pos, pct) {
+    if (R.hasMoved || !R.saved) return (R.hasMoved = true);
+    if (Date.now() - R.openedAt < 1500) return false;
+    const diff = pos.page !== undefined ? pos.page !== R.saved.page : (pos.idx !== R.saved.idx || Math.abs(pct - R.pct0) >= 0.15);
+    return (R.hasMoved = diff);
+  },
 };
 $("rBack").onclick = () => Reader.close();
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") { State.saveNow(); Sync.push("app in background"); } else if (typeof Aud !== "undefined") Aud.refresh(); });
