@@ -52,6 +52,7 @@ const Aud = {
     $("rAud").hidden = false; $("rAud").textContent = this.has(book.id) ? "🎧" : "🎧＋";
     if (!this.a) {
       const a = this.a = new Audio(); a.preload = "auto";
+      if (typeof EQ !== "undefined") EQ.attach(a);
       a.addEventListener("timeupdate", () => this.tick());
       a.addEventListener("ended", () => this.ended());
       a.addEventListener("play", () => this.ui()); a.addEventListener("pause", () => this.ui());

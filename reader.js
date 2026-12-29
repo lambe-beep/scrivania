@@ -564,6 +564,7 @@ const TTS = {
     if (g !== this.gen || !this.on || this.paused) return;
     for (const n of this.ch_chunks.slice(this.i + 1, this.i + 3)) { const x = this.clean(n); if (/[\p{L}\p{N}]/u.test(x)) Edge.get(x, voice).catch(() => { }); }
     const a = this.au || (this.au = new Audio());
+    if (typeof EQ !== "undefined") EQ.attach(a);
     if (this.url) URL.revokeObjectURL(this.url);
     a.src = this.url = URL.createObjectURL(blob);
     a.defaultPlaybackRate = a.playbackRate = Prefs.d.rate || 1;
