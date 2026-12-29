@@ -555,7 +555,13 @@ const TTS = {
   au: null, url: "",
   edgeVoice() { const v = this.voices.find(x => x.voiceURI === Prefs.d.voice); return v && v.edge; },
   hush() { if (window.speechSynthesis) speechSynthesis.cancel(); if (this.au) { this.au.onended = this.au.onerror = null; this.au.pause(); } },
-  clean(c) { return this.text.slice(c[0], c[1]).replace(/[\u0000-\u001f\u00ad]/g, " ").replace(/\s+/g, " ").trim(); },
+  clean(c) {
+    return this.text.slice(c[0], c[1]).replace(/\u00ad/g, "").replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ")
+      // perche' la voce non dica "punto": niente spazio prima della punteggiatura, uno dopo se la frase e' incollata
+      .replace(/ ([.,;:!?]+)(?![\p{L}\p{N}])/gu, "$1")
+      .replace(/(\p{Ll}{2,}[.!?\u2026]+["\u00bb\u201d\u2019)\]]*)(?=["\u00ab\u201c\u2018(\[]*[\p{Lu}\p{N}])/gu, "$1 ")
+      .trim();
+  },
   async speakEdge(g, c, voice) {
     const t = this.clean(c), skip = () => { this.i++; this.speak(g); };
     if (!/[\p{L}\p{N}]/u.test(t)) return skip();
@@ -625,7 +631,7 @@ const TTS = {
     const c = this.ch_chunks[this.i];
     if (!c) { this.b.next(this.ch).then(n => { if (g !== this.gen) return; if (!n) return this.stop(); this.set(n.text, 0, n.ch); }); return; }
     const ev = this.edgeVoice(); if (ev) return this.speakEdge(g, c, ev);
-    const u = new SpeechSynthesisUtterance(this.text.slice(c[0], c[1]).replace(/\s+/g, " ")); u.rate = Prefs.d.rate; u.pitch = Prefs.d.pitch || 1;
+    const u = new SpeechSynthesisUtterance(this.clean(c)); u.rate = Prefs.d.rate; u.pitch = Prefs.d.pitch || 1;
     const v = this.voices.find(x => x.voiceURI === Prefs.d.voice); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "it-IT";
     u.onend = () => { if (g !== this.gen) return; this.i++; this.speak(g); };
     u.onerror = () => { if (g === this.gen) { this.i++; this.speak(g); } };
