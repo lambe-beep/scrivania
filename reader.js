@@ -556,9 +556,12 @@ const TTS = {
   edgeVoice() { const v = this.voices.find(x => x.voiceURI === Prefs.d.voice); return v && v.edge; },
   hush() { if (window.speechSynthesis) speechSynthesis.cancel(); if (this.au) { this.au.onended = this.au.onerror = null; this.au.pause(); } },
   clean(c) {
-    return this.text.slice(c[0], c[1]).replace(/\u00ad/g, "").replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ")
+    return this.text.slice(c[0], c[1]).replace(/\u00ad/g, "").replace(/[\u0000-\u001f]/g, " ")
+      // via le virgolette dei dialoghi (dopo un punto la voce le legge come "punto")
+      .replace(/["<>\u00ab\u00bb\u2039\u203a\u201c\u201d\u201e\u201f\u226a\u226b\u300a\u300b\uff02\uff1c\uff1e]+/g, " ").replace(/\s+/g, " ")
       // perche' la voce non dica "punto": niente spazio prima della punteggiatura, uno dopo se la frase e' incollata
       .replace(/ ([.,;:!?]+)(?![\p{L}\p{N}])/gu, "$1")
+      .replace(/(?<!\.)\.\.(?!\.)/g, ".").replace(/([!?\u2026])\.(?!\.)/g, "$1")   // punti doppi rimasti dopo aver tolto le virgolette
       .replace(/(\p{Ll}{2,}[.!?\u2026]+["\u00bb\u201d\u2019)\]]*)(?=["\u00ab\u201c\u2018(\[]*[\p{Lu}\p{N}])/gu, "$1 ")
       .trim();
   },
