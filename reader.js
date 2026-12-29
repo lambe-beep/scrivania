@@ -369,15 +369,16 @@ async function openEpub(R, buf) {
 // ===================================================================== lettura vocale
 // --- lettura in background: audio silenzioso + controlli nella schermata di blocco (Media Session) + schermo acceso opzionale
 const Keep = {
-  a: null, wl: null,
+  a: null, wl: null, idle: 0,
   wav() {
-    const n = 8000, b = new Uint8Array(44 + n), v = new DataView(b.buffer), s = (o, x) => { for (let i = 0; i < x.length; i++) v.setUint8(o + i, x.charCodeAt(i)); };
+    const n = 8000 * 30, b = new Uint8Array(44 + n), v = new DataView(b.buffer), s = (o, x) => { for (let i = 0; i < x.length; i++) v.setUint8(o + i, x.charCodeAt(i)); };
     s(0, "RIFF"); v.setUint32(4, 36 + n, true); s(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
     v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); s(36, "data"); v.setUint32(40, n, true);
     for (let i = 0; i < n; i++) b[44 + i] = 127 + (i & 1);   // quasi silenzio (non completamente zero, cosi' il sistema lo considera audio in riproduzione)
     return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
   },
   start() {
+    clearTimeout(this.idle);
     try {
       if (!this.a) { this.a = new Audio(this.wav()); this.a.loop = true; this.a.volume = 0.02; }
       const p = this.a.play(); if (p && p.catch) p.catch(() => { });
@@ -392,7 +393,11 @@ const Keep = {
     this.wake(true);
   },
   stop(paused) {
-    try { if (this.a) this.a.pause(); if (navigator.mediaSession) navigator.mediaSession.playbackState = paused ? "paused" : "none"; } catch (e) { }
+    // in pausa la traccia silenziosa continua (per 10 minuti), cosi' gli auricolari possono far ripartire la lettura
+    clearTimeout(this.idle);
+    const off = () => { try { if (this.a) this.a.pause(); } catch (e) { } };
+    if (paused) this.idle = setTimeout(off, 600000); else off();
+    try { if (navigator.mediaSession) navigator.mediaSession.playbackState = paused ? "paused" : "none"; } catch (e) { }
     this.wake(false);
   },
   async wake(on) {
