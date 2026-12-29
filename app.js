@@ -160,9 +160,19 @@ const Live = {
     this.last = Date.now();
     await Sync.push(why);
   },
+  // si sta ascoltando (voce o audiolibro)?
+  listening() { return !!((typeof TTS !== "undefined" && TTS.on && !TTS.paused) || (typeof Aud !== "undefined" && Aud.a && !Aud.a.paused)); },
+  was: false,
   tick() {
-    const s = this.every();
-    if (s && Reader.cur && document.visibilityState === "visible" && Date.now() - this.last >= s * 1000) this.send("lettura");
+    const s = this.every(); if (!s || !Reader.cur) return;
+    const on = this.listening(), stopped = this.was && !on; this.was = on;
+    // in secondo piano si invia solo mentre si ascolta, piu' un'ultima volta quando l'ascolto si ferma
+    if (document.visibilityState !== "visible") {
+      if (this.expired()) return;
+      if (stopped) return this.send("ascolto fermato");
+      if (!on) return;
+    }
+    if (Date.now() - this.last >= s * 1000) this.send("lettura");
   },
   bar(id, html) {
     let d = document.getElementById(id);
