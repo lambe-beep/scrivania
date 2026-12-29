@@ -610,7 +610,9 @@ const TTS = {
     if (window.speechSynthesis) { load(); speechSynthesis.onvoiceschanged = load; }
     $("tLang").onchange = e => { Prefs.set("vlang", e.target.value); fill(); if (this.on) this.restart(); };
     $("tVoice").onchange = e => { Prefs.set("voice", e.target.value); if (this.on) this.restart(); };
-    $("tRate").value = Prefs.d.rate; $("tRate").onchange = e => { Prefs.set("rate", +e.target.value); if (this.on) this.restart(); };
+    const rv = () => { $("tRateV").textContent = String(+(+$("tRate").value).toFixed(1)).replace(".", ",") + "x"; };
+    $("tRate").value = Prefs.d.rate; rv(); $("tRate").oninput = rv; $("tRate").onchange = e => { Prefs.set("rate", +e.target.value); if (this.on) this.restart(); };
+    $("tRateV").onclick = e => { e.preventDefault(); $("tRate").value = 1; rv(); $("tRate").onchange({ target: $("tRate") }); };   // tocco sul numero: torna a 1x
     $("tWake").checked = !!Prefs.d.wake; $("tWake").onchange = e => { Prefs.set("wake", e.target.checked); if (this.on && !this.paused) Keep.wake(e.target.checked); };
     $("tPitch").value = Prefs.d.pitch; $("tPitch").onchange = e => { Prefs.set("pitch", +e.target.value); if (this.on) this.restart(); };
     this.wire();
